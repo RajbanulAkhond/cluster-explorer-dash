@@ -87,7 +87,7 @@ the response stores rather than only the final display callbacks.
 ## Module responsibilities
 
 The MPShips entry points and app class remain unchanged. Callback registration and
-layout live in pages/cluster_explorer.py. Internal modules use relative imports:
+layout assembly live in pages/cluster_explorer.py and pages/layout.py. Internal modules use relative imports:
 
 | Module | Role |
 | --- | --- |
@@ -95,6 +95,7 @@ layout live in pages/cluster_explorer.py. Internal modules use relative imports:
 | callbacks_utils | Row models, value normalization, tables and range helpers |
 | data_access | Lazy contribution/native-property index and pagination |
 | search | Matching, filters, validation and saved search links |
+| layout | Search and filter panels, summaries, results and material controls |
 | materials | Pinned task structures and membership verification |
 | viewer | Scene geometry, colors, labels and cluster display |
 | battery | Lazy electrode lookups for the selected material |

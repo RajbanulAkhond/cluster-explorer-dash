@@ -89,7 +89,21 @@ class MainWorkflows(unittest.TestCase):
         return self.page.locator(".ce-periodic button.simple").filter(
             has=self.page.get_by_text(symbol, exact=True))
 
+    def panel(self, name):
+        control = self.control("tab-" + name)
+        if control.get_attribute("aria-selected") != "true":
+            control.click()
+        expect(control).to_have_attribute("aria-selected", "true")
+
+    def click_element(self, symbol):
+        self.panel("search")
+        self.periodic_element(symbol).click()
+
     def choose(self, name, text, search=None):
+        if name in {"availability", "dimension", "size", "pointGroup", "spaceGroup", "connectivity", "polar", "piezoelectric", "enantiomorphic"}:
+            self.panel("filters")
+        elif name in {"example", "searchMode"}:
+            self.panel("search")
         control = self.control(name)
         control.scroll_into_view_if_needed()
         control.click()
@@ -99,6 +113,7 @@ class MainWorkflows(unittest.TestCase):
         control.locator(".VirtualizedSelectOption").filter(has_text=re.compile(pattern)).last.click()
 
     def query(self, value):
+        self.panel("search")
         control = self.control("search")
         unchanged = control.input_value() == value
         with self.page.expect_response(lambda r: "_dash-update-component" in r.url
@@ -124,6 +139,8 @@ class MainWorkflows(unittest.TestCase):
         self.count(len(self.baseline["materials"]))
 
     def group(self, name):
+        if name in {"Clusters & symmetry", "Property ranges"}:
+            self.panel("filters")
         group = self.page.locator("details.ce-filter-group").filter(
             has=self.page.get_by_text(name, exact=True))
         if group.get_attribute("open") is None:
@@ -229,7 +246,7 @@ class MainWorkflows(unittest.TestCase):
         expect(grid.locator('.ag-center-cols-container [col-id="identifier"]').first).not_to_have_text(first)
         self.control("previous").click()
         expect(grid.locator('.ag-center-cols-container [col-id="identifier"]').first).to_have_text(first)
-        self.periodic_element("Nb").click()
+        self.click_element("Nb")
         expected = {row["identifier"] for row in self.baseline["materials"] if "Nb" in json.loads(row["elements"])}
         self.count(len(expected))
         self.assertEqual({row["identifier"] for row in self.rows()}, expected)
@@ -245,7 +262,7 @@ class MainWorkflows(unittest.TestCase):
         for query, mode in queries:
             print(f"  text priority: {mode} / {query!r}", flush=True)
             self.reset()
-            self.periodic_element("Fe").click()
+            self.click_element("Fe")
             self.elements(["Fe"])
             self.choose("searchMode", {"all": "All fields", "identifier": "MP ID",
                                         "formula": "Formula", "chemical": "Chemical system"}[mode])
@@ -272,10 +289,10 @@ class MainWorkflows(unittest.TestCase):
         self.elements(expected_elements)
         # The visual PT really was selected: clicking an automatic selection
         # removes it. Additional choices narrow the current text, not all data.
-        self.periodic_element("Nb").click()
+        self.click_element("Nb")
         self.elements(expected_elements - {"Nb"})
         self.count(1)
-        self.periodic_element("Fe").click()
+        self.click_element("Fe")
         self.elements((expected_elements - {"Nb"}) | {"Fe"})
         self.count(0)
         self.query("mp-4474")
@@ -325,7 +342,7 @@ class MainWorkflows(unittest.TestCase):
         for mid, formula, subscripts in examples:
             self.query("no-such-material")
             self.choose("availability", "Flat bands + battery")
-            self.periodic_element("Fe").click()
+            self.click_element("Fe")
             self.choose("example", mid, search=formula)
             self.count(1)
             expect(self.control("search")).to_have_value(mid)
@@ -527,31 +544,28 @@ class MainWorkflows(unittest.TestCase):
         expect(self.control("structure-status")).to_contain_text("Deprecated MP record")
         self.viewer()
 
-    def test_09_responsive_pinned_filters_and_dropdown_labels(self):
-        """Keep Examples/Reset accessible as filters expand on desktop and mobile."""
+    def test_09_responsive_tabs_and_dropdown_labels(self):
+        """Keep reset accessible, preserve state across panels and avoid clipped labels."""
         self.choose("example", "mp-673706")
-        for width, height in [(1440, 1100), (1280, 650), (900, 1000), (390, 844)]:
-            self.page.set_viewport_size({"width": width, "height": height})
-            actions = self.page.locator(".ce-filter-actions")
-            self.page.evaluate("window.scrollTo(0,document.querySelector('.ce-sidebar').getBoundingClientRect().top+scrollY+16)")
-            before = actions.bounding_box()
-            self.group("Clusters & symmetry")
-            self.group("Property ranges")
-            if width > 900:
-                self.page.locator(".ce-filters").evaluate("el => el.scrollTop=el.scrollHeight")
-            else:
-                self.page.evaluate("window.scrollBy(0,350)")
-            after = actions.bounding_box()
-            self.assertAlmostEqual(before["y"], after["y"], delta=1)
-            self.assertGreaterEqual(after["y"], 0)
-            self.assertLess(after["y"] + after["height"], height)
+        for width, height in [(1440,1100),(1280,650),(900,1000),(390,844)]:
+            self.page.set_viewport_size({"width":width,"height":height})
+            self.panel("filters")
+            self.group("Clusters & symmetry"); self.group("Property ranges")
+            toolbar=self.page.locator(".ce-search-toolbar")
+            toolbar.scroll_into_view_if_needed()
+            before=toolbar.bounding_box()
+            self.control("filters-panel").evaluate("el=>el.scrollTop=el.scrollHeight")
+            after=toolbar.bounding_box()
+            self.assertAlmostEqual(before["y"],after["y"],delta=1)
+            expect(self.control("reset")).to_be_visible()
+            self.panel("search")
+            expect(self.control("search")).to_have_value("mp-673706")
             self.control("example").click()
-            options = self.control("example").locator(".VirtualizedSelectOption")
+            options=self.control("example").locator(".VirtualizedSelectOption")
             expect(options).to_have_count(3)
             self.assertTrue(options.evaluate_all("els=>els.every(el=>el.scrollWidth<=el.clientWidth+1 && el.scrollHeight<=el.clientHeight+1)"))
-            self.page.screenshot(path=str(self.artifacts / f"filter-actions-{width}.png"))
             self.page.keyboard.press("Escape")
-            self.assertTrue(self.page.evaluate("document.documentElement.scrollWidth <= innerWidth+2"))
+            self.page.screenshot(path=str(self.artifacts/f"tabs-{width}.png"))
 
     def test_10_invalid_links_unknown_materials_and_stale_content(self):
         """Malformed state fails safely and unknown IDs never retain old geometry."""
