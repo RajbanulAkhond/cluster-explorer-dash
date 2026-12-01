@@ -334,6 +334,8 @@ class MainWorkflows(unittest.TestCase):
                     if row["energy_above_hull"] and float(row["energy_above_hull"]) <= bound}
         self.count(len(expected))
         self.assertEqual({row["identifier"] for row in self.rows()}, expected)
+        self.control("active-criteria").get_by_role("button", name="Remove range:hull", exact=True).click()
+        self.count(len(self.baseline["materials"]))
 
     def test_04_examples_details_links_and_scientific_notation(self):
         """Each curated example retains its ID and displays formula subscripts."""
@@ -365,6 +367,22 @@ class MainWorkflows(unittest.TestCase):
                 expect(self.control("crystal_legend_container")).to_contain_text("Cluster atoms (")
                 task_id = {"mp-29950": "mp-aaaelbxq", "mp-4474": "mp-aaaelmrg", "mp-673706": "mp-aaagacdh"}[mid]
                 expect(self.control("structure-status")).to_contain_text(f"Reference structure: {task_id}.")
+        self.choose("example", "mp-29950")
+        expect(self.control("search")).to_have_value("mp-29950")
+        self.elements(["Cl", "Nb"])
+        self.click_element("O")
+        self.count(0)
+        expect(self.control("active-criteria")).to_contain_text("MP ID: mp-29950")
+        expect(self.control("active-criteria")).to_contain_text("Element: O")
+        expect(self.control("empty-results")).to_contain_text("No materials match")
+        self.control("empty-results").get_by_role("button",name="Remove O",exact=True).click()
+        self.count(1)
+        self.control("active-criteria").get_by_role("button",name="Remove query",exact=True).click()
+        expect(self.control("search")).to_have_value("")
+        self.elements(["Cl","Nb"])
+        expected=sum({"Cl","Nb"}.issubset(json.loads(r["elements"])) for r in self.baseline["materials"])
+        self.count(expected)
+        self.reset()
         self.select("mp-1103089")
         expect(self.control("material-details").get_by_role("link", name=re.compile(r"^ICSD \d+$")).first).to_have_attribute(
             "href", re.compile(r"^https://www\.ccdc\.cam\.ac\.uk/structures/Search\?Ccdcid=%20\d+&DatabaseToSearch=Published$"))
@@ -373,6 +391,11 @@ class MainWorkflows(unittest.TestCase):
         """Subset membership stays distinct from cited flat bands and live electrodes."""
         self.choose("availability", "Flat-band materials")
         self.count(sum(row["hasFlatData"] == "True" for row in self.baseline["materials"]))
+        expect(self.control("filter-count")).to_have_text(" (1)")
+        self.panel("search")
+        expect(self.control("active-criteria")).to_contain_text("Flat-band materials")
+        self.panel("filters")
+        expect(self.control("availability").locator(".Select-value-label")).to_have_text("Flat-band materials")
         self.select("mp-10056")
         expect(self.control("material-details")).to_contain_text("Neves et al. (2024)")
         self.reset()
@@ -530,6 +553,8 @@ class MainWorkflows(unittest.TestCase):
         saved = self.control("share-search").get_attribute("href")
         self.page.goto(urljoin(self.base, saved), wait_until="domcontentloaded")
         self.count(expected)
+        expect(self.control("active-criteria")).to_contain_text("Flat-band materials")
+        expect(self.control("filter-count")).to_have_text(" (1)")
         other = self.browser.new_context()
         try:
             page = other.new_page()
@@ -550,7 +575,8 @@ class MainWorkflows(unittest.TestCase):
         for width, height in [(1440,1100),(1280,650),(900,1000),(390,844)]:
             self.page.set_viewport_size({"width":width,"height":height})
             self.panel("filters")
-            self.group("Clusters & symmetry"); self.group("Property ranges")
+            self.group("Clusters & symmetry")
+            self.group("Property ranges")
             toolbar=self.page.locator(".ce-search-toolbar")
             toolbar.scroll_into_view_if_needed()
             before=toolbar.bounding_box()
@@ -560,6 +586,15 @@ class MainWorkflows(unittest.TestCase):
             expect(self.control("reset")).to_be_visible()
             self.panel("search")
             expect(self.control("search")).to_have_value("mp-673706")
+            self.assertTrue(self.page.evaluate("""() => {
+                const box = s => document.querySelector(s).getBoundingClientRect();
+                const controls = box('.ce-search-controls'), stats = box('#CTClusterExplorer_statistics');
+                const grid = box('#CTClusterExplorer_results');
+                return stats.top >= controls.bottom && grid.top >= stats.bottom;
+            }"""))
+            toolbar_box = toolbar.bounding_box()
+            reset_box = self.control("reset").bounding_box()
+            self.assertLessEqual(reset_box["x"] + reset_box["width"], toolbar_box["x"] + toolbar_box["width"] + 1)
             self.control("example").click()
             options=self.control("example").locator(".VirtualizedSelectOption")
             expect(options).to_have_count(3)

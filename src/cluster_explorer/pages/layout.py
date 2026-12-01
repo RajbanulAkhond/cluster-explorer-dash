@@ -317,7 +317,10 @@ def build_layout(view):
                                 style={"display": "none"},
                                 **{"aria-labelledby": view.id("tab-filters")},
                             ),
-                            html.Div(id=view.id("elements-label"), className="help"),
+                            html.Div(
+                                id=view.id("elements-label"),
+                                className="help is-sr-only",
+                            ),
                             html.Div(
                                 id=view.id("active-criteria"),
                                 className="ce-criteria",
@@ -398,6 +401,11 @@ def build_layout(view):
                                     ),
                                 ],
                                 className="ce-sort",
+                            ),
+                            html.Div(
+                                id=view.id("empty-results"),
+                                className="ce-empty-results",
+                                role="status",
                             ),
                             dcc.Loading(
                                 dag.AgGrid(

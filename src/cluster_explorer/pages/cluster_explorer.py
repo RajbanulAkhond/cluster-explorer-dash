@@ -15,7 +15,7 @@ from urllib.parse import parse_qs
 
 import dash  # Required MPShips import.
 import crystal_toolkit.renderables  # noqa: F401 - registers pymatgen scene renderers.
-from dash import Input, Output, State, ctx, dcc, html
+from dash import ALL, Input, Output, State, ctx, dcc, html
 from dash.exceptions import PreventUpdate
 from mpships_infra import get_rester, MPShipsApp
 from monty.json import MontyEncoder
@@ -106,6 +106,8 @@ class ClusterExplorer(MPShipsApp):
 
         data_index = make_data_index(mp_client, cache, numeric_specs, project_key, logger)
         search_service = make_search(data_index, numeric_specs, choice_specs)
+        active_criteria = search_service.active_criteria
+        clear_criterion = search_service.clear_criterion
         normalize = search_service.normalize
         text_elements = search_service.text_elements
         matching_rows = search_service.matching_rows
@@ -118,7 +120,6 @@ class ClusterExplorer(MPShipsApp):
         display_graph = materials_service.display_graph
         battery_service = make_battery_services(mp_client, cache, material_payload, data_index, logger)
         battery_payload = battery_service.battery_payload
-
 
         control_keys = ["query", "searchMode", "availability", "dimension", "sort", "direction"] + [k for k, _ in choice_specs] + [
             key + bound for key, _, _ in numeric_specs for bound in ["Min", "Max"]]
@@ -176,7 +177,6 @@ class ClusterExplorer(MPShipsApp):
                 Input(self.id(key + "Range"), "value"), Input(self.id(key + "Range"), "drag_value"),
             )
 
-
         @app.callback(
             Output(self.id("index-ready"), "data"), Output(self.id("index-warning"), "children"),
             *[Output(self.id(k), "options") for k in ["size", "pointGroup", "spaceGroup"]],
@@ -207,28 +207,95 @@ class ClusterExplorer(MPShipsApp):
 
         @app.callback(
             *[Output(control_id, "value") for control_id in control_ids],
-            *[Output(self.id(key + "Range"), prop) for key, _, _ in numeric_specs for prop in ["min", "max", "step", "marks", "disabled"]],
+            *[
+                Output(self.id(key + "Range"), prop)
+                for key, _, _ in numeric_specs
+                for prop in ["min", "max", "step", "marks", "disabled"]
+            ],
             Output(self.id("range-context"), "data"),
-            Output(self.id("periodic-request"), "data"), Output(self.id("url-warning"), "children"),
+            Output(self.id("periodic-request"), "data"),
+            Output(self.id("url-warning"), "children"),
             Output(self.id("example"), "value"),
-            Input(self.id("reset"), "n_clicks"), Input("mp-url", "hash"), Input(self.id("index-ready"), "data"),
+            Input(self.id("reset"), "n_clicks"),
+            Input("mp-url", "hash"),
+            Input(self.id("index-ready"), "data"),
             Input(self.id("example"), "value"),
+            Input({"type": self.id("criterion"), "key": ALL, "area": ALL}, "n_clicks"),
+            *filter_states,
         )
-        def restore(reset_clicks, url_hash, ready, example):
-            if ctx.triggered_id == self.id("example") and not example:
+        def restore(
+            reset_clicks, url_hash, ready, example, criterion_clicks, *current_state
+        ):
+            trigger = ctx.triggered_id
+            removing = isinstance(trigger, dict) and trigger.get("type") == self.id(
+                "criterion"
+            )
+            # Mounting/removing a pattern-matched chip can send an empty trigger.
+            # Only explicit actions may restore controls; index-ready handles
+            # initial URL restoration once the complete index is available.
+            if not removing and trigger not in {
+                self.id("reset"),
+                "mp-url",
+                self.id("index-ready"),
+                self.id("example"),
+            }:
+                raise PreventUpdate
+            if removing:
+                items = [
+                    item
+                    for group in ctx.inputs_list
+                    for item in (group if isinstance(group, list) else [group])
+                ]
+                clicked = next(
+                    (item.get("value") for item in items if item.get("id") == trigger),
+                    None,
+                )
+                if not clicked:
+                    raise PreventUpdate
+            if trigger == self.id("example") and not example:
                 raise PreventUpdate
             try:
                 resetting = ctx.triggered_id == self.id("reset")
                 choosing_example = ctx.triggered_id == self.id("example")
-                filters = (normalize({"query": identifier(example), "searchMode": "identifier"}) if choosing_example
-                           else normalize({}) if resetting else url_state(url_hash)[0])
-                warning = "" if resetting or choosing_example else retired_filter_warning(url_hash)
-                if choosing_example or (filters["query"] and "elements" not in parse_qs((url_hash or "").lstrip("#"))):
-                    filters["elements"] = text_elements(filters["query"], filters["searchMode"])
+                filters = (
+                    clear_criterion(
+                        form_state(
+                            current_state[:-2], current_state[-2], current_state[-1]
+                        ),
+                        trigger["key"],
+                    )
+                    if removing
+                    else (
+                        normalize(
+                            {"query": identifier(example), "searchMode": "identifier"}
+                        )
+                        if choosing_example
+                        else normalize({}) if resetting else url_state(url_hash)[0]
+                    )
+                )
+                warning = (
+                    ""
+                    if resetting or choosing_example
+                    else retired_filter_warning(url_hash)
+                )
+                if choosing_example or (
+                    not removing
+                    and filters["query"]
+                    and "elements" not in parse_qs((url_hash or "").lstrip("#"))
+                ):
+                    filters["elements"] = text_elements(
+                        filters["query"], filters["searchMode"]
+                    )
             except (ValueError, TypeError):
-                filters, warning = normalize({}), "This search link is invalid or unsupported. Default filters are shown."
-            request = {"key": [filters["query"], filters["searchMode"]],
-                       "elements": filters["elements"], "revision": str(time.monotonic_ns())}
+                filters, warning = (
+                    normalize({}),
+                    "This search link is invalid or unsupported. Default filters are shown.",
+                )
+            request = {
+                "key": [filters["query"], filters["searchMode"]],
+                "elements": filters["elements"],
+                "revision": str(time.monotonic_ns()),
+            }
             values, properties, range_context = slider_settings(filters, (ready or {}).get("ranges", {}), numeric_specs)
             return (*[filters[key] for key in ui_control_keys if not key.endswith("Range")], *values,
                     *properties, range_context, request, warning, example if choosing_example else None)
@@ -283,6 +350,8 @@ class ClusterExplorer(MPShipsApp):
             Output(self.id("project-status"), "children"), Output(self.id("elements-label"), "children"),
             Output(self.id("statistics"), "children"),
             Output(self.id("data-availability"), "children"),
+            Output(self.id("active-criteria"), "children"), Output(self.id("filter-count"), "children"),
+            Output(self.id("empty-results"), "children"),
             *filter_inputs, Input(self.id("index-ready"), "data"),
             Input(self.id("previous"), "n_clicks"), Input(self.id("next"), "n_clicks"),
             State(self.id("page"), "data"), State(self.id("selection"), "data"),
@@ -291,7 +360,7 @@ class ClusterExplorer(MPShipsApp):
             values = args[:len(ui_control_keys)]
             range_context, search_context, ready, previous, next_click, page, selected = args[len(ui_control_keys):]
             if not ready:
-                return [], "Loading…", 0, "", True, True, "", "", [], ""
+                return [], "Loading…", 0, "", True, True, "", "", [], "", [], "", []
             try:
                 if ready.get("error"):
                     raise ValueError("Index unavailable")
@@ -324,19 +393,112 @@ class ClusterExplorer(MPShipsApp):
                         caption.title = stat_notes[label]
                     cards.append(html.Div([caption, html.Strong(f"{value:,}")],
                                           className="ce-stat", title=stat_notes.get(label)))
-                return (grid, f"{len(rows):,} matches", page, f"Page {page + 1} of {max(1, (len(rows) + page_size - 1) // page_size)}",
-                        page == 0, (page + 1) * page_size >= len(rows),
-                        "",
-                        "Elements: " + ", ".join(filters["elements"]) if filters["elements"] else "",
-                        cards, availability_note(projection, rows))
+                criteria = active_criteria(filters)
+                def remove_button(key, label, area="chip"):
+                    return html.Button(
+                        label,
+                        id={"type": self.id("criterion"), "key": key, "area": area},
+                        n_clicks=0,
+                        className=(
+                            "button is-small ce-criterion"
+                            if area == "chip"
+                            else "button is-small"
+                        ),
+                        **{"aria-label": "Remove " + key if area == "chip" else label},
+                    )
+                chips = [
+                    remove_button(
+                        c["key"],
+                        [
+                            c["label"] + ": ",
+                            scientific_text(c["value"], c["kind"]),
+                            html.Span(" ×", **{"aria-hidden": "true"}),
+                        ],
+                    )
+                    for c in criteria
+                ]
+                filter_count = len(
+                    {c["group"] for c in criteria if c["category"] == "filter"}
+                )
+                recovery = []
+                if not rows:
+                    actions = []
+                    if filters["query"]:
+                        actions.append(
+                            remove_button(
+                                "query",
+                                (
+                                    "Clear MP ID"
+                                    if filters["searchMode"] == "identifier"
+                                    else "Clear search"
+                                ),
+                                "empty",
+                            )
+                        )
+                    derived = set(
+                        text_elements(filters["query"], filters["searchMode"])
+                    )
+                    for element in filters["elements"]:
+                        if element not in derived:
+                            actions.append(
+                                remove_button(
+                                    "element:" + element, "Remove " + element, "empty"
+                                )
+                            )
+                    if filter_count:
+                        actions.append(
+                            remove_button("all-filters", "Clear filters", "empty")
+                        )
+                    recovery = [
+                        html.P("No materials match the active criteria."),
+                        html.Div(actions, className="ce-empty-actions"),
+                    ]
+                return (
+                    grid,
+                    f"{len(rows):,} matches",
+                    page,
+                    f"Page {page + 1} of {max(1, (len(rows) + page_size - 1) // page_size)}",
+                    page == 0,
+                    (page + 1) * page_size >= len(rows),
+                    "",
+                    (
+                        "Elements: " + ", ".join(filters["elements"])
+                        if filters["elements"]
+                        else ""
+                    ),
+                    cards,
+                    availability_note(projection, rows),
+                    chips,
+                    f" ({filter_count})" if filter_count else "",
+                    recovery,
+                )
             except Exception as error:
                 logger.warning("Search failed: %s", type(error).__name__)
-                message = "Unable to load the verified MP index." if ready.get("error") else "Invalid filter: check numeric bounds and selections."
-                return [], "Unavailable", 0, "", True, True, message, "", [], ""
+                message = (
+                    "Unable to load the verified MP index."
+                    if ready.get("error")
+                    else "Invalid filter: check numeric bounds and selections."
+                )
+                return (
+                    [],
+                    "Unavailable",
+                    0,
+                    "",
+                    True,
+                    True,
+                    message,
+                    "",
+                    [],
+                    "",
+                    [],
+                    "",
+                    [],
+                )
 
         app.clientside_callback(
             "function(rows,selected) {return (rows||[]).filter(row=>row.identifier===selected);}",
-            Output(self.id("results"), "selectedRows"), Input(self.id("results"), "rowData"),
+            Output(self.id("results"), "selectedRows"),
+            Input(self.id("results"), "rowData"),
             Input(self.id("selection"), "data"),
         )
 
@@ -371,7 +533,6 @@ class ClusterExplorer(MPShipsApp):
             except ValueError:
                 value = "invalid"
             return value
-
 
         @app.callback(Output(self.id("material-response"), "data"), Input(self.id("selection"), "data"))
         def fetch_material(mid):
@@ -517,7 +678,6 @@ class ClusterExplorer(MPShipsApp):
                 logger.warning("Export unavailable: %s", type(error).__name__)
                 return dash.no_update, "Export failed: verify filters and index availability."
 
-
         @app.callback(
             Output(self.id("viewer-response"), "data"),
             Input(self.id("material-response"), "data"), Input(self.id("selection"), "data"),
@@ -644,7 +804,6 @@ class ClusterExplorer(MPShipsApp):
             if not data or not isinstance(data, str) or len(data) > 25000000:
                 raise PreventUpdate
             return {"content": data.split(",")[-1], "filename": f"{identifier(mid)}_crystal.png", "type": "image/png", "base64": True}
-
 
         @app.callback(
             Output(self.id("battery-response"), "data"), Input(self.id("material-response"), "data"),

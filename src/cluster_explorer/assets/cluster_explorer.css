@@ -190,4 +190,12 @@
 .ce-criteria:empty { display: none; }
 .ce-criteria { display: flex; flex-wrap: wrap; gap: .45rem; margin-top: .7rem; }
 @media(max-width: 900px) { .ce-search-fields { grid-template-columns: 1fr; gap: .2rem; } }
-@media(max-width: 600px) { .ce-filter-grid { grid-template-columns: 1fr; } .ce-app .ce-search-toolbar { gap: .4rem; } }
+@media(max-width: 600px) { .ce-filter-grid { grid-template-columns: 1fr; } .ce-app .ce-search-toolbar { gap: .4rem; flex-wrap: wrap; } }
+
+.ce-app .ce-criterion { white-space: normal; height: auto; min-height: 2em; text-align: left; background: var(--ce-teal-light); border-color: var(--ce-teal-dark); }
+.ce-empty-results:empty { display: none; }
+.ce-empty-results { padding: 1rem; margin-bottom: 1rem; background: var(--ce-panel); border-left: 3px solid var(--ce-teal-dark); }
+.ce-empty-actions { display: flex; gap: .5rem; flex-wrap: wrap; margin-top: .6rem; }
+
+.ce-search-controls .label { font-size: .85rem; }
+.ce-search-controls .field { margin-bottom: .8rem; }
