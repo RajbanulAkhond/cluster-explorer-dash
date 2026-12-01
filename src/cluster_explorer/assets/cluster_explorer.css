@@ -196,7 +196,10 @@
 @media(max-width: 600px) { .ce-filter-grid { grid-template-columns: 1fr; } .ce-app .ce-search-toolbar { gap: .4rem; flex-wrap: wrap; } .ce-app .ce-tab { padding: .8rem .7rem; } }
 
 .ce-app .ce-criterion { display: inline-flex; align-items: center; gap: .35rem; white-space: normal; height: auto; min-height: 2em; text-align: left; background: var(--ce-teal-light); border-color: var(--ce-teal-dark); }
-.ce-criterion-close { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 1.25rem; width: 1.25rem; height: 1.25rem; margin-left: .15rem; color: #c0392b; font-size: 1.45rem; font-weight: 700; line-height: 1; }
+/* Draw the cross around the box center; font glyphs sit below the visual center. */
+.ce-criterion-close { position: relative; display: inline-block; flex: 0 0 1.25rem; width: 1.25rem; height: 1.25rem; margin-left: .15rem; color: #c0392b; font-size: 0; line-height: 0; }
+.ce-criterion-close::before, .ce-criterion-close::after { content: ""; position: absolute; top: 50%; left: 50%; width: 1rem; height: .18rem; background: currentColor; border-radius: 1px; transform: translate(-50%, -50%) rotate(45deg); }
+.ce-criterion-close::after { transform: translate(-50%, -50%) rotate(-45deg); }
 .ce-criterion:hover .ce-criterion-close { color: #922b21; }
 .ce-empty-results:empty { display: none; }
 .ce-empty-results { padding: 1rem; margin-bottom: 1rem; background: var(--ce-panel); border-left: 3px solid var(--ce-teal-dark); }
