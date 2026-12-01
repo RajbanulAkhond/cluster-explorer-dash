@@ -91,8 +91,8 @@ class ClusterExplorer(MPShipsApp):
                 const showFilters = id.endsWith('tab-filters');
                 return [showFilters ? {display:'none'} : {}, showFilters ? {} : {display:'none'},
                         showFilters ? 'false' : 'true', showFilters ? 'true' : 'false',
-                        'button ce-tab' + (showFilters ? '' : ' is-active'),
-                        'button ce-tab' + (showFilters ? ' is-active' : '')];
+                        'ce-tab' + (showFilters ? '' : ' is-active'),
+                        'ce-tab' + (showFilters ? ' is-active' : '')];
             }""",
             Output(self.id("search-panel"), "style"), Output(self.id("filters-panel"), "style"),
             Output(self.id("tab-search"), "aria-selected"), Output(self.id("tab-filters"), "aria-selected"),
@@ -412,7 +412,7 @@ class ClusterExplorer(MPShipsApp):
                         [
                             c["label"] + ": ",
                             scientific_text(c["value"], c["kind"]),
-                            html.Span(" ×", **{"aria-hidden": "true"}),
+                            html.Span("×", className="ce-criterion-close", **{"aria-hidden": "true"}),
                         ],
                     )
                     for c in criteria

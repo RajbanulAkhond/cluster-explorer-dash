@@ -112,7 +112,7 @@ def build_layout(view):
                                             html.Button(
                                                 "Search",
                                                 id=view.id("tab-search"),
-                                                className="button ce-tab is-active",
+                                                className="ce-tab is-active",
                                                 role="tab",
                                                 **{
                                                     "aria-selected": "true",
@@ -129,7 +129,7 @@ def build_layout(view):
                                                     ),
                                                 ],
                                                 id=view.id("tab-filters"),
-                                                className="button ce-tab",
+                                                className="ce-tab",
                                                 role="tab",
                                                 **{
                                                     "aria-selected": "false",
