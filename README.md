@@ -182,6 +182,20 @@ or incomplete migration cannot fall back to local preview data.
 Missing or invalid data shows "Cluster highlighting isn't available for this
 material". The ordinary viewer remains usable where a structure can be fetched.
 
+### Publication sequence
+
+The app reader and three-example preview are implemented. Public memberships
+await the [Lux schema PR](https://github.com/materialsproject/MPContribs/pull/2218)
+and a separate data migration; running the app without the preview bundle does
+not generate missing memberships.
+
+After schema approval, upload mp-29950, mp-4474 and mp-673706 as a pilot. Fetch
+their tables and saved `coreStructureId` back through the API, verify the atom
+indices and periodic images against that task structure, and check highlighting
+and downloads without the local preview directory. Publish the remaining
+prepared records after the pilot passes. Test the app under MP's actual staging
+prefix before deployment. This app change performs no contribution uploads.
+
 ## References
 
 - [Cluster Finder](https://github.com/RajbanulAkhond/Cluster_Finder)
