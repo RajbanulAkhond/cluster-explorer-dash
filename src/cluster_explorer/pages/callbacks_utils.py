@@ -3,7 +3,7 @@ import re
 
 from dash import html
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from pymatgen.core import Element
 from emmet.core.mpid import AlphaID
 
@@ -21,6 +21,12 @@ class ClusterRow(BaseModel):
     elements: str
     isExtended: bool | None = None
     isShared: bool | None = None
+
+    @field_validator("symbol", mode="before")
+    @classmethod
+    def normalize_empty_symbol(cls, value):
+        """Normalize blank optional symbols from CSV/API table readback."""
+        return None if value == "" else value
 
 class PointGroupRow(BaseModel):
     model_config = ConfigDict(extra="forbid")
