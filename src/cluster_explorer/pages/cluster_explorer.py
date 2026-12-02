@@ -14,10 +14,8 @@ from functools import lru_cache
 from urllib.parse import parse_qs
 
 import dash  # Required MPShips import.
-import dash_ag_grid as dag
-import dash_mp_components as mpc
 import crystal_toolkit.renderables  # noqa: F401 - registers pymatgen scene renderers.
-from dash import Input, Output, State, ctx, dcc, html
+from dash import ALL, Input, Output, State, ctx, dcc, html
 from dash.exceptions import PreventUpdate
 from mpships_infra import get_rester, MPShipsApp
 from monty.json import MontyEncoder
@@ -42,6 +40,7 @@ from .callbacks_utils import (
     elements
 )
 
+from .layout import build_layout
 from .data_access import make_data_index
 from .search import make_search
 from .materials import make_material_services
@@ -75,254 +74,7 @@ class ClusterExplorer(MPShipsApp):
         self.viewer_draw_options = viewer_draw_options
 
     def ships_layout(self):
-        def field(label, control, title=None, className="field"):
-            return html.Div([html.Label(self.scientific_text(label, "unit"), className="label", title=title,
-                                       htmlFor=control.id if isinstance(control, dcc.Input) else None), control], className=className)
-
-        def dropdown(key, options, value="all", **kwargs):
-            return dcc.Dropdown(id=self.id(key), options=[{"label": a, "value": b} for a, b in options],
-                                value=value, clearable=False, optionHeight=44, maxHeight=264, **kwargs)
-
-        bool_options = [("Any", "all"), ("Yes", "true"), ("No", "false"), ("Unknown", "unknown")]
-        choice_options = {
-            "connectivity": [("Any", "all"), ("Isolated", "isolated"),
-                             ("Extended", "extended"), ("Shared", "shared")],
-            **{key: bool_options for key in ["polar", "piezoelectric", "enantiomorphic"]},
-        }
-        advanced = [field(label, dropdown(key, choice_options.get(key, [("Any", "all")]), disabled=True))
-                    for key, label in self.choice_filters]
-        ranges = [html.Div([
-            html.Label(self.scientific_text(label, "unit"), className="label",
-                       title="Full ranges include unknown values; narrowed ranges exclude them."),
-            dcc.RangeSlider(id=self.id(key + "Range"), min=0, max=1, step=.001,
-                value=[0, 1], marks={}, allowCross=False, updatemode="mouseup", disabled=True,
-                className="ce-property-slider"),
-            html.Div(id=self.id(key + "RangeValue"), className="ce-range-value"),
-        ], className="field ce-property-range", role="group", **{"aria-label": label})
-            for key, label, _ in self.numeric_filters]
-
-        return html.Div([
-            html.Header([
-                html.Div([
-                    html.H1("Cluster Explorer", className="title is-2"),
-                    html.P("Transition-metal clusters in Materials Project crystals, with cluster geometry, symmetry, dimensionality, and flat-band data.", className="subtitle is-6"),
-                ]),
-            ], className="ce-header"),
-            html.Div(id=self.id("project-status"), className="ce-project-status"),
-            html.Div(id=self.id("index-warning"), className="help"),
-            html.Div(id=self.id("url-warning"), className="help", role="status"),
-            html.Div([
-                html.Aside([
-                    html.Section([
-                        field("Examples", dcc.Dropdown(
-                            id=self.id("example"), value=None, placeholder="Choose…", optionHeight=44, maxHeight=264,
-                            options=[{
-                                "label": html.Span([self.scientific_text(formula, "formula"), f" · {mid}"]),
-                                "value": mid, "search": f"{formula} {mid}",
-                            } for mid, formula in [
-                                ("mp-29950", "Nb3Cl8"), ("mp-4474", "V4GaS8"),
-                                ("mp-673706", "Li7(Mo3Se4)4"),
-                            ]],
-                        )),
-                        html.Button("Reset filters", id=self.id("reset"), className="button is-light is-fullwidth"),
-                    ], className="ce-filter-actions box", **{"aria-label": "Filter actions and examples"}),
-                    html.Section([
-                        html.H2("Find materials", className="title is-5"),
-                        field("Search", dcc.Input(
-                            id=self.id("search"), type="text", debounce=0.35, className="input",
-                            placeholder="e.g. Nb3Cl8, mp-1003545, Mn-O", maxLength=120,
-                        )),
-                        field("Search in", dropdown("searchMode", [
-                            ("All fields", "all"), ("Formula", "formula"),
-                            ("MP ID", "identifier"), ("Chemical system", "chemical"),
-                        ])),
-                        field("Additional data", dcc.Dropdown(
-                            id=self.id("availability"), value="all", clearable=False, optionHeight=44, maxHeight=264,
-                            options=[{"label": a, "value": b} for a, b in [
-                                ("All materials", "all"), ("Flat-band materials", "flat"),
-                                ("Battery materials", "battery"), ("Flat bands + battery", "both"),
-                            ]],
-                        )),
-                        field("Sub-lattice dimension", dcc.Dropdown(
-                            id=self.id("dimension"), value=[], multi=True, placeholder="Any", optionHeight=44, maxHeight=264,
-                            options=[{"label": d, "value": d} for d in ["0D", "1D", "2D", "3D"]],
-                        )),
-                        html.Details([html.Summary("Clusters & symmetry"), *advanced], className="ce-filter-group"),
-                        html.Details([html.Summary("Property ranges"), *ranges], className="ce-filter-group"),
-                        html.Div(id=self.id("elements-label"), className="help"),
-                    ], className="ce-filters box"),
-                ], className="ce-sidebar"),
-                html.Main([
-                    dcc.Loading([dcc.Store(id=self.id("index-ready")),
-                        html.Div(id=self.id("statistics"), className="ce-statistics", role="status")],
-                        id=self.id("index-loading"), type="dot", color="#328086", delay_show=200,
-                        parent_style={"minHeight": "3rem"},
-                        target_components={self.id("index-ready"): "data", self.id("statistics"): "children"}),
-                    html.Details([
-                        html.Summary("Elements", className="ce-periodic-summary", title="Match all selected elements."),
-                        html.Div(mpc.PeriodicContext(mpc.PeriodicTableInput(
-                            id=self.id("periodic"), maxElementSelectable=8, forceTableLayout="compact",
-                        ), id=self.id("periodic-context"), enabledElements=[], forwardOuterChange=True),
-                            id=self.id("periodic-host")),
-                    ], className="box ce-periodic", open=True),
-                    html.Section([
-                        html.Div([
-                            html.H2("Matched cluster materials", className="title is-4"),
-                            html.Span(id=self.id("result-count"), className="tag is-light"),
-                        ], className="ce-section-heading"),
-                        html.Div([
-                            field("Sort by", dropdown("sort", [
-                                ("MP ID", "identifier"), ("Formula", "formula"),
-                                ("Clusters", "numberOfClusters"), ("Cluster size", "smallestClusterSize"),
-                                ("Band gap", "band_gap"), ("Energy above hull", "energy_above_hull"),
-                                ("Minimum mean distance", "minimumAverageDistance"),
-                            ], value="identifier")),
-                            field("Direction", dropdown("direction", [("Ascending", "asc"), ("Descending", "desc")], value="asc")),
-                        ], className="ce-sort"),
-                        dcc.Loading(dag.AgGrid(
-                            id=self.id("results"), rowData=[],
-                            columnDefs=[
-                                {"field": "identifier", "headerName": "MP ID", "minWidth": 140},
-                                {"field": "formula", "headerName": "Formula", "minWidth": 140,
-                                 "cellRenderer": "CEScientificText"},
-                                {"field": "numberOfClusters", "headerName": "Clusters", "minWidth": 100, "maxWidth": 110},
-                                {"field": "clusterSizes", "headerName": "Cluster sizes", "minWidth": 130,
-                                 "headerTooltip": "One size per contributed cluster; repeated sizes are retained.",
-                                 "wrapText": True, "autoHeight": True,
-                                 "valueFormatter": {"function": "params.value == null || params.value.length === 0 ? '—' : params.value.join(', ')"}},
-                                {"field": "pointGroups", "headerName": "Cluster point groups", "minWidth": 150,
-                                 "headerTooltip": "Each distinct recorded point group is shown once; not a one-to-one assignment to individual clusters.",
-                                 "wrapText": True, "autoHeight": True,
-                                 "cellRenderer": "CEScientificText",
-                                 "valueFormatter": {"function": "params.value == null || params.value.length === 0 ? '—' : params.value.join(', ')"}},
-                                {"field": "predictedDimensionality", "headerName": "Dimension", "minWidth": 110, "maxWidth": 120},
-                                {"field": "energy_above_hull", "headerName": "Energy above the hull", "minWidth": 160,
-                                 "cellRenderer": "CEScientificText",
-                                 "headerTooltip": "Energy above hull in eV/atom."},
-                            ],
-                            defaultColDef={"flex": 1, "sortable": False, "resizable": True,
-                                           "wrapHeaderText": True, "autoHeaderHeight": True},
-                            getRowId="params.data.id",
-                            dashGridOptions={"rowSelection": {"mode": "singleRow", "checkboxes": False,
-                                                               "enableClickSelection": True}},
-                            className="ag-theme-quartz", style={"height": "360px"},
-                        ), id=self.id("results-loading"), type="dot", color="#328086", delay_show=200,
-                            target_components={self.id("results"): "rowData"}),
-                        html.Div([
-                            html.Button("Previous", id=self.id("previous"), className="button is-small", disabled=True),
-                            html.Span(id=self.id("page-label")),
-                            html.Button("Next", id=self.id("next"), className="button is-small"),
-                            html.Button("Download CSV", id=self.id("export"), className="button is-small is-link is-light", title="All matching materials."),
-                            html.Button("Download ZIP", id=self.id("export-tables"), className="button is-small", title="All matching materials, contribution tables and source metadata."),
-                        ], className="ce-pagination"),
-                        html.A("Share search", id=self.id("share-search"), className="ce-share"),
-                        html.Div(id=self.id("export-status"), className="help", role="status"),
-                    ], className="box"),
-                ]),
-            ], className="ce-search-layout"),
-            html.Section([
-                html.Div([
-                    html.H2("Selected cluster material", className="title is-4"),
-                    html.Span(id=self.id("selected-badge"), className="tag is-link is-light"),
-                ], className="ce-section-heading"),
-                dcc.Loading([dcc.Store(id=self.id("material-response")), html.Div(id=self.id("material-details"))],
-                    id=self.id("material-loading"), type="dot", color="#328086", delay_show=200,
-                    parent_style={"minHeight": "3rem"},
-                    target_components={self.id("material-response"): "data", self.id("material-details"): "children"}),
-                html.Div(id=self.id("structure-status"), className="ce-structure-status"),
-                html.Details([
-                    html.Summary("Viewer settings"),
-                    html.Div([
-                        html.Fieldset([
-                            html.Legend("Supercell", className="label"),
-                            html.Div([field(axis.upper(), dcc.Input(id=self.id("supercell-" + axis), type="number", min=1, max=3, step=1, value=1,
-                                debounce=True, className="input")) for axis in "xyz"], className="ce-supercell-axes"),
-                        ], className="ce-supercell"),
-                        field("Style", dropdown("representation", [("Default", "Default"), ("Ball & stick", "Ball and Stick"),
-                            ("Space filling", "Space Filling"), ("Wireframe", "Wireframe")], value="Default")),
-                        field("Colors", dropdown("colors", [("VESTA", "VESTA"), ("Jmol", "Jmol"), ("Colorblind-safe", "accessible")], value="VESTA")),
-                        field("View", dropdown("camera", [("Z-up", "Perspective"), ("Along X", "Cartesian X"),
-                            ("Along Y", "Cartesian Y"), ("Along Z", "Cartesian Z")], value="Perspective")),
-                        field("Atom size", dcc.Slider(id=self.id("atom-scale"), min=.1, max=2, step=.1, value=1, marks={.1: ".1", 1: "1", 2: "2"}), className="field ce-viewer-scale"),
-                        field("Bond width", dcc.Slider(id=self.id("bond-scale"), min=.5, max=4, step=.1, value=1, marks={.5: ".5", 1: "1", 4: "4"}), className="field ce-viewer-scale"),
-                        html.Div([html.Label("Show", className="label"), dcc.Checklist(id=self.id("draw"), options=self.viewer_draw_options("Default"),
-                            value=["atoms", "bonds", "unit_cell", "legend", "clusters"], className="ce-checklist",
-                            labelStyle={"display": "flex", "alignItems": "center", "gap": ".4rem"})], className="field ce-viewer-display"),
-                    ], className="ce-viewer-controls"),
-                    html.Div([
-                        html.Button("Reset viewer", id=self.id("reset-viewer"), className="button is-small"),
-                        html.Button("Download CIF", id=self.id("export-cif"), className="button is-small"),
-                        html.Button("Structure JSON", id=self.id("export-structure"), className="button is-small", title="Download the displayed structure."),
-                        html.Button("Contribution JSON", id=self.id("export-material"), className="button is-small", title="Download this contribution."),
-                    ], className="ce-viewer-actions"),
-                ], className="ce-filter-group"),
-                dcc.Loading([dcc.Store(id=self.id("viewer-response")), html.Div(mpc.CrystalToolkitScene([
-                    None, html.Div([
-                        html.Img(id=self.id("orientation-axes"), className="ce-orientation-axes", alt="Cartesian x/y/z orientation",
-                                 style={"display": "none"}),
-                        html.Div(id=self.id("crystal_legend_container")),
-                    ], className="ce-viewer-bottom"),
-                ], id=self.id("crystal_scene"), data={"name": "cluster-explorer-crystal", "contents": []}, sceneSize="100%", axisView="HIDDEN",
-                    className="ce-crystal-scene",
-                    # Orbit controls use the current canvas size on each gesture.
-                    # Trackball controls retain zero-size bounds when mounted hidden.
-                    settings={"renderer": "webgl", "controls": "orbit", "enableZoom": True,
-                              "extractAxis": False, "secondaryObjectView": False},
-                    showExportButton=False, showImageButton=True, showPositionButton=False),
-                         id=self.id("viewer-wrapper"), className="ce-viewer", style={"display": "none"},
-                         **{"data-scene-key": ""},
-                         **{"aria-label": "Interactive crystal: drag to rotate, Shift-drag to move, scroll to zoom; double-click an atom to change its element color."})],
-                    id=self.id("viewer-loading"), type="dot", color="#328086", delay_show=200,
-                    parent_style={"minHeight": "3rem"}, target_components={self.id("viewer-response"): "data"}),
-                html.Div(id=self.id("viewer-status"), className="help", role="status"),
-                html.Div(id=self.id("highlight-status"), className="help ce-highlight-status", role="status"),
-                html.Dialog([
-                    html.H3(["Element color: ", html.Span(id=self.id("color-element-name"))],
-                            id=self.id("color-dialog-title"), className="title is-5"),
-                    html.Label("Color", htmlFor=self.id("element-color-input"), className="label"),
-                    html.Div(id=self.id("element-color-input-container")),
-                    html.Div([
-                        html.Button("Apply", id=self.id("apply-element-color"), type="button", className="button is-link is-small"),
-                        html.Button("Reset color", id=self.id("reset-element-color"), type="button", className="button is-small"),
-                        html.Button("Cancel", id=self.id("cancel-element-color"), type="button", className="button is-small"),
-                    ], className="ce-color-dialog-actions"),
-                ], id=self.id("color-dialog"), className="ce-color-dialog",
-                   **{"aria-labelledby": self.id("color-dialog-title")}),
-                html.Div(id=self.id("contribution-tables")),
-                dcc.Loading([dcc.Store(id=self.id("battery-response")),
-                    html.Section(html.Div(id=self.id("battery-details")),
-                        id=self.id("battery-section"), className="ce-table-section", **{"aria-live": "polite"})],
-                    id=self.id("battery-loading"), type="dot", color="#328086", delay_show=200,
-                    parent_style={"minHeight": "3rem"},
-                    target_components={self.id("battery-response"): "data", self.id("battery-details"): "children"}),
-            ], className="box ce-material"),
-            html.Footer([
-                html.Details([
-                    html.Summary("Data notes"),
-                    html.P(id=self.id("data-availability")),
-                    html.P("Cluster atoms are highlighted; the rest is muted and translucent. Double-click an atom to change its element color. Point groups describe cluster types; bonds are for display."),
-                    html.P("Battery filters use the contributed snapshot; battery tables show current MP records. Full property ranges include unknown values; narrowed ranges exclude them."),
-                    html.P("The viewer uses saved MP structures where available; MP property values remain current."),
-                ], className="ce-data-notes"),
-                html.P([
-                    html.A("Cluster Finder", href="https://github.com/RajbanulAkhond/Cluster_Finder", target="_blank", rel="noopener noreferrer"),
-                    " · ", html.A("Cluster paper", href="https://arxiv.org/abs/2601.04460", target="_blank", rel="noopener noreferrer"),
-                    " · ", html.A("Flat-band reference: Neves et al. (2024)", href="https://doi.org/10.1038/s41524-024-01220-x", target="_blank", rel="noopener noreferrer"),
-                ]),
-                html.P("This work was supported by the U.S. Department of Energy, Office of Science, Basic Energy Sciences, under the Early Career Research Program Award DE-SC0026069."),
-            ], className="ce-footer"),
-            dcc.Store(id=self.id("page"), data=0),
-            dcc.Store(id=self.id("selection"), data="mp-1003545"),
-            dcc.Store(id=self.id("range-context")),
-            dcc.Store(id=self.id("periodic-request")),
-            dcc.Store(id=self.id("search-context")),
-            dcc.Store(id=self.id("viewer-applied")),
-            dcc.Store(id=self.id("element-colors"), data={}, storage_type="memory"),
-            dcc.Download(id=self.id("download")),
-            dcc.Download(id=self.id("structure-download")),
-            dcc.Download(id=self.id("image-download")),
-            dcc.Interval(id=self.id("rotation-tick"), interval=150, disabled=True),
-        ], className="ce-app")
+        return build_layout(self)
 
     def ships_callbacks(self, app, cache):
         project_key = self.project_key
@@ -333,12 +85,29 @@ class ClusterExplorer(MPShipsApp):
         numeric_specs, choice_specs = self.numeric_filters, self.choice_filters
         page_size = 50
 
+        app.clientside_callback(
+            """function(search, filters) {
+                const id = dash_clientside.callback_context.triggered_id || '';
+                const showFilters = id.endsWith('tab-filters');
+                return [showFilters ? {display:'none'} : {}, showFilters ? {} : {display:'none'},
+                        showFilters ? 'false' : 'true', showFilters ? 'true' : 'false',
+                        'ce-tab' + (showFilters ? '' : ' is-active'),
+                        'ce-tab' + (showFilters ? ' is-active' : '')];
+            }""",
+            Output(self.id("search-panel"), "style"), Output(self.id("filters-panel"), "style"),
+            Output(self.id("tab-search"), "aria-selected"), Output(self.id("tab-filters"), "aria-selected"),
+            Output(self.id("tab-search"), "className"), Output(self.id("tab-filters"), "className"),
+            Input(self.id("tab-search"), "n_clicks"), Input(self.id("tab-filters"), "n_clicks"),
+        )
+
         @lru_cache(maxsize=1)
         def mp_client():
             return get_rester(use_document_model=False, mute_progress_bars=True)
 
         data_index = make_data_index(mp_client, cache, numeric_specs, project_key, logger)
         search_service = make_search(data_index, numeric_specs, choice_specs)
+        active_criteria = search_service.active_criteria
+        clear_criterion = search_service.clear_criterion
         normalize = search_service.normalize
         text_elements = search_service.text_elements
         matching_rows = search_service.matching_rows
@@ -351,7 +120,6 @@ class ClusterExplorer(MPShipsApp):
         display_graph = materials_service.display_graph
         battery_service = make_battery_services(mp_client, cache, material_payload, data_index, logger)
         battery_payload = battery_service.battery_payload
-
 
         control_keys = ["query", "searchMode", "availability", "dimension", "sort", "direction"] + [k for k, _ in choice_specs] + [
             key + bound for key, _, _ in numeric_specs for bound in ["Min", "Max"]]
@@ -409,7 +177,6 @@ class ClusterExplorer(MPShipsApp):
                 Input(self.id(key + "Range"), "value"), Input(self.id(key + "Range"), "drag_value"),
             )
 
-
         @app.callback(
             Output(self.id("index-ready"), "data"), Output(self.id("index-warning"), "children"),
             *[Output(self.id(k), "options") for k in ["size", "pointGroup", "spaceGroup"]],
@@ -440,28 +207,95 @@ class ClusterExplorer(MPShipsApp):
 
         @app.callback(
             *[Output(control_id, "value") for control_id in control_ids],
-            *[Output(self.id(key + "Range"), prop) for key, _, _ in numeric_specs for prop in ["min", "max", "step", "marks", "disabled"]],
+            *[
+                Output(self.id(key + "Range"), prop)
+                for key, _, _ in numeric_specs
+                for prop in ["min", "max", "step", "marks", "disabled"]
+            ],
             Output(self.id("range-context"), "data"),
-            Output(self.id("periodic-request"), "data"), Output(self.id("url-warning"), "children"),
+            Output(self.id("periodic-request"), "data"),
+            Output(self.id("url-warning"), "children"),
             Output(self.id("example"), "value"),
-            Input(self.id("reset"), "n_clicks"), Input("mp-url", "hash"), Input(self.id("index-ready"), "data"),
+            Input(self.id("reset"), "n_clicks"),
+            Input("mp-url", "hash"),
+            Input(self.id("index-ready"), "data"),
             Input(self.id("example"), "value"),
+            Input({"type": self.id("criterion"), "key": ALL, "area": ALL}, "n_clicks"),
+            *filter_states,
         )
-        def restore(reset_clicks, url_hash, ready, example):
-            if ctx.triggered_id == self.id("example") and not example:
+        def restore(
+            reset_clicks, url_hash, ready, example, criterion_clicks, *current_state
+        ):
+            trigger = ctx.triggered_id
+            removing = isinstance(trigger, dict) and trigger.get("type") == self.id(
+                "criterion"
+            )
+            # Mounting/removing a pattern-matched chip can send an empty trigger.
+            # Only explicit actions may restore controls; index-ready handles
+            # initial URL restoration once the complete index is available.
+            if not removing and trigger not in {
+                self.id("reset"),
+                "mp-url",
+                self.id("index-ready"),
+                self.id("example"),
+            }:
+                raise PreventUpdate
+            if removing:
+                items = [
+                    item
+                    for group in ctx.inputs_list
+                    for item in (group if isinstance(group, list) else [group])
+                ]
+                clicked = next(
+                    (item.get("value") for item in items if item.get("id") == trigger),
+                    None,
+                )
+                if not clicked:
+                    raise PreventUpdate
+            if trigger == self.id("example") and not example:
                 raise PreventUpdate
             try:
                 resetting = ctx.triggered_id == self.id("reset")
                 choosing_example = ctx.triggered_id == self.id("example")
-                filters = (normalize({"query": identifier(example), "searchMode": "identifier"}) if choosing_example
-                           else normalize({}) if resetting else url_state(url_hash)[0])
-                warning = "" if resetting or choosing_example else retired_filter_warning(url_hash)
-                if choosing_example or (filters["query"] and "elements" not in parse_qs((url_hash or "").lstrip("#"))):
-                    filters["elements"] = text_elements(filters["query"], filters["searchMode"])
+                filters = (
+                    clear_criterion(
+                        form_state(
+                            current_state[:-2], current_state[-2], current_state[-1]
+                        ),
+                        trigger["key"],
+                    )
+                    if removing
+                    else (
+                        normalize(
+                            {"query": identifier(example), "searchMode": "identifier"}
+                        )
+                        if choosing_example
+                        else normalize({}) if resetting else url_state(url_hash)[0]
+                    )
+                )
+                warning = (
+                    ""
+                    if resetting or choosing_example
+                    else retired_filter_warning(url_hash)
+                )
+                if choosing_example or (
+                    not removing
+                    and filters["query"]
+                    and "elements" not in parse_qs((url_hash or "").lstrip("#"))
+                ):
+                    filters["elements"] = text_elements(
+                        filters["query"], filters["searchMode"]
+                    )
             except (ValueError, TypeError):
-                filters, warning = normalize({}), "This search link is invalid or unsupported. Default filters are shown."
-            request = {"key": [filters["query"], filters["searchMode"]],
-                       "elements": filters["elements"], "revision": str(time.monotonic_ns())}
+                filters, warning = (
+                    normalize({}),
+                    "This search link is invalid or unsupported. Default filters are shown.",
+                )
+            request = {
+                "key": [filters["query"], filters["searchMode"]],
+                "elements": filters["elements"],
+                "revision": str(time.monotonic_ns()),
+            }
             values, properties, range_context = slider_settings(filters, (ready or {}).get("ranges", {}), numeric_specs)
             return (*[filters[key] for key in ui_control_keys if not key.endswith("Range")], *values,
                     *properties, range_context, request, warning, example if choosing_example else None)
@@ -516,6 +350,8 @@ class ClusterExplorer(MPShipsApp):
             Output(self.id("project-status"), "children"), Output(self.id("elements-label"), "children"),
             Output(self.id("statistics"), "children"),
             Output(self.id("data-availability"), "children"),
+            Output(self.id("active-criteria"), "children"), Output(self.id("filter-count"), "children"),
+            Output(self.id("empty-results"), "children"),
             *filter_inputs, Input(self.id("index-ready"), "data"),
             Input(self.id("previous"), "n_clicks"), Input(self.id("next"), "n_clicks"),
             State(self.id("page"), "data"), State(self.id("selection"), "data"),
@@ -524,7 +360,7 @@ class ClusterExplorer(MPShipsApp):
             values = args[:len(ui_control_keys)]
             range_context, search_context, ready, previous, next_click, page, selected = args[len(ui_control_keys):]
             if not ready:
-                return [], "Loading…", 0, "", True, True, "", "", [], ""
+                return [], "Loading…", 0, "", True, True, "", "", [], "", [], "", []
             try:
                 if ready.get("error"):
                     raise ValueError("Index unavailable")
@@ -557,19 +393,112 @@ class ClusterExplorer(MPShipsApp):
                         caption.title = stat_notes[label]
                     cards.append(html.Div([caption, html.Strong(f"{value:,}")],
                                           className="ce-stat", title=stat_notes.get(label)))
-                return (grid, f"{len(rows):,} matches", page, f"Page {page + 1} of {max(1, (len(rows) + page_size - 1) // page_size)}",
-                        page == 0, (page + 1) * page_size >= len(rows),
-                        "",
-                        "Elements: " + ", ".join(filters["elements"]) if filters["elements"] else "",
-                        cards, availability_note(projection, rows))
+                criteria = active_criteria(filters)
+                def remove_button(key, label, area="chip"):
+                    return html.Button(
+                        label,
+                        id={"type": self.id("criterion"), "key": key, "area": area},
+                        n_clicks=0,
+                        className=(
+                            "button is-small ce-criterion"
+                            if area == "chip"
+                            else "button is-small"
+                        ),
+                        **{"aria-label": "Remove " + key if area == "chip" else label},
+                    )
+                chips = [
+                    remove_button(
+                        c["key"],
+                        [
+                            c["label"] + ": ",
+                            scientific_text(c["value"], c["kind"]),
+                            html.Span("×", className="ce-criterion-close", **{"aria-hidden": "true"}),
+                        ],
+                    )
+                    for c in criteria
+                ]
+                filter_count = len(
+                    {c["group"] for c in criteria if c["category"] == "filter"}
+                )
+                recovery = []
+                if not rows:
+                    actions = []
+                    if filters["query"]:
+                        actions.append(
+                            remove_button(
+                                "query",
+                                (
+                                    "Clear MP ID"
+                                    if filters["searchMode"] == "identifier"
+                                    else "Clear search"
+                                ),
+                                "empty",
+                            )
+                        )
+                    derived = set(
+                        text_elements(filters["query"], filters["searchMode"])
+                    )
+                    for element in filters["elements"]:
+                        if element not in derived:
+                            actions.append(
+                                remove_button(
+                                    "element:" + element, "Remove " + element, "empty"
+                                )
+                            )
+                    if filter_count:
+                        actions.append(
+                            remove_button("all-filters", "Clear filters", "empty")
+                        )
+                    recovery = [
+                        html.P("No materials match the active criteria."),
+                        html.Div(actions, className="ce-empty-actions"),
+                    ]
+                return (
+                    grid,
+                    f"{len(rows):,} matches",
+                    page,
+                    f"Page {page + 1} of {max(1, (len(rows) + page_size - 1) // page_size)}",
+                    page == 0,
+                    (page + 1) * page_size >= len(rows),
+                    "",
+                    (
+                        "Elements: " + ", ".join(filters["elements"])
+                        if filters["elements"]
+                        else ""
+                    ),
+                    cards,
+                    availability_note(projection, rows),
+                    chips,
+                    f" ({filter_count})" if filter_count else "",
+                    recovery,
+                )
             except Exception as error:
                 logger.warning("Search failed: %s", type(error).__name__)
-                message = "Unable to load the verified MP index." if ready.get("error") else "Invalid filter: check numeric bounds and selections."
-                return [], "Unavailable", 0, "", True, True, message, "", [], ""
+                message = (
+                    "Unable to load the verified MP index."
+                    if ready.get("error")
+                    else "Invalid filter: check numeric bounds and selections."
+                )
+                return (
+                    [],
+                    "Unavailable",
+                    0,
+                    "",
+                    True,
+                    True,
+                    message,
+                    "",
+                    [],
+                    "",
+                    [],
+                    "",
+                    [],
+                )
 
         app.clientside_callback(
             "function(rows,selected) {return (rows||[]).filter(row=>row.identifier===selected);}",
-            Output(self.id("results"), "selectedRows"), Input(self.id("results"), "rowData"),
+            Output(self.id("results"), "selectedRows"),
+            Input(self.id("results"), "rowData"),
             Input(self.id("selection"), "data"),
         )
 
@@ -604,7 +533,6 @@ class ClusterExplorer(MPShipsApp):
             except ValueError:
                 value = "invalid"
             return value
-
 
         @app.callback(Output(self.id("material-response"), "data"), Input(self.id("selection"), "data"))
         def fetch_material(mid):
@@ -750,7 +678,6 @@ class ClusterExplorer(MPShipsApp):
                 logger.warning("Export unavailable: %s", type(error).__name__)
                 return dash.no_update, "Export failed: verify filters and index availability."
 
-
         @app.callback(
             Output(self.id("viewer-response"), "data"),
             Input(self.id("material-response"), "data"), Input(self.id("selection"), "data"),
@@ -877,7 +804,6 @@ class ClusterExplorer(MPShipsApp):
             if not data or not isinstance(data, str) or len(data) > 25000000:
                 raise PreventUpdate
             return {"content": data.split(",")[-1], "filename": f"{identifier(mid)}_crystal.png", "type": "image/png", "base64": True}
-
 
         @app.callback(
             Output(self.id("battery-response"), "data"), Input(self.id("material-response"), "data"),

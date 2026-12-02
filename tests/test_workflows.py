@@ -89,7 +89,21 @@ class MainWorkflows(unittest.TestCase):
         return self.page.locator(".ce-periodic button.simple").filter(
             has=self.page.get_by_text(symbol, exact=True))
 
+    def panel(self, name):
+        control = self.control("tab-" + name)
+        if control.get_attribute("aria-selected") != "true":
+            control.click()
+        expect(control).to_have_attribute("aria-selected", "true")
+
+    def click_element(self, symbol):
+        self.panel("search")
+        self.periodic_element(symbol).click()
+
     def choose(self, name, text, search=None):
+        if name in {"availability", "dimension", "size", "pointGroup", "spaceGroup", "connectivity", "polar", "piezoelectric", "enantiomorphic"}:
+            self.panel("filters")
+        elif name in {"example", "searchMode"}:
+            self.panel("search")
         control = self.control(name)
         control.scroll_into_view_if_needed()
         control.click()
@@ -99,6 +113,7 @@ class MainWorkflows(unittest.TestCase):
         control.locator(".VirtualizedSelectOption").filter(has_text=re.compile(pattern)).last.click()
 
     def query(self, value):
+        self.panel("search")
         control = self.control("search")
         unchanged = control.input_value() == value
         with self.page.expect_response(lambda r: "_dash-update-component" in r.url
@@ -124,6 +139,8 @@ class MainWorkflows(unittest.TestCase):
         self.count(len(self.baseline["materials"]))
 
     def group(self, name):
+        if name in {"Clusters & symmetry", "Property ranges"}:
+            self.panel("filters")
         group = self.page.locator("details.ce-filter-group").filter(
             has=self.page.get_by_text(name, exact=True))
         if group.get_attribute("open") is None:
@@ -229,7 +246,7 @@ class MainWorkflows(unittest.TestCase):
         expect(grid.locator('.ag-center-cols-container [col-id="identifier"]').first).not_to_have_text(first)
         self.control("previous").click()
         expect(grid.locator('.ag-center-cols-container [col-id="identifier"]').first).to_have_text(first)
-        self.periodic_element("Nb").click()
+        self.click_element("Nb")
         expected = {row["identifier"] for row in self.baseline["materials"] if "Nb" in json.loads(row["elements"])}
         self.count(len(expected))
         self.assertEqual({row["identifier"] for row in self.rows()}, expected)
@@ -245,7 +262,7 @@ class MainWorkflows(unittest.TestCase):
         for query, mode in queries:
             print(f"  text priority: {mode} / {query!r}", flush=True)
             self.reset()
-            self.periodic_element("Fe").click()
+            self.click_element("Fe")
             self.elements(["Fe"])
             self.choose("searchMode", {"all": "All fields", "identifier": "MP ID",
                                         "formula": "Formula", "chemical": "Chemical system"}[mode])
@@ -272,10 +289,10 @@ class MainWorkflows(unittest.TestCase):
         self.elements(expected_elements)
         # The visual PT really was selected: clicking an automatic selection
         # removes it. Additional choices narrow the current text, not all data.
-        self.periodic_element("Nb").click()
+        self.click_element("Nb")
         self.elements(expected_elements - {"Nb"})
         self.count(1)
-        self.periodic_element("Fe").click()
+        self.click_element("Fe")
         self.elements((expected_elements - {"Nb"}) | {"Fe"})
         self.count(0)
         self.query("mp-4474")
@@ -317,6 +334,8 @@ class MainWorkflows(unittest.TestCase):
                     if row["energy_above_hull"] and float(row["energy_above_hull"]) <= bound}
         self.count(len(expected))
         self.assertEqual({row["identifier"] for row in self.rows()}, expected)
+        self.control("active-criteria").get_by_role("button", name="Remove range:hull", exact=True).click()
+        self.count(len(self.baseline["materials"]))
 
     def test_04_examples_details_links_and_scientific_notation(self):
         """Each curated example retains its ID and displays formula subscripts."""
@@ -325,7 +344,7 @@ class MainWorkflows(unittest.TestCase):
         for mid, formula, subscripts in examples:
             self.query("no-such-material")
             self.choose("availability", "Flat bands + battery")
-            self.periodic_element("Fe").click()
+            self.click_element("Fe")
             self.choose("example", mid, search=formula)
             self.count(1)
             expect(self.control("search")).to_have_value(mid)
@@ -348,6 +367,22 @@ class MainWorkflows(unittest.TestCase):
                 expect(self.control("crystal_legend_container")).to_contain_text("Cluster atoms (")
                 task_id = {"mp-29950": "mp-aaaelbxq", "mp-4474": "mp-aaaelmrg", "mp-673706": "mp-aaagacdh"}[mid]
                 expect(self.control("structure-status")).to_contain_text(f"Reference structure: {task_id}.")
+        self.choose("example", "mp-29950")
+        expect(self.control("search")).to_have_value("mp-29950")
+        self.elements(["Cl", "Nb"])
+        self.click_element("O")
+        self.count(0)
+        expect(self.control("active-criteria")).to_contain_text("MP ID: mp-29950")
+        expect(self.control("active-criteria")).to_contain_text("Element: O")
+        expect(self.control("empty-results")).to_contain_text("No materials match")
+        self.control("empty-results").get_by_role("button",name="Remove O",exact=True).click()
+        self.count(1)
+        self.control("active-criteria").get_by_role("button",name="Remove query",exact=True).click()
+        expect(self.control("search")).to_have_value("")
+        self.elements(["Cl","Nb"])
+        expected=sum({"Cl","Nb"}.issubset(json.loads(r["elements"])) for r in self.baseline["materials"])
+        self.count(expected)
+        self.reset()
         self.select("mp-1103089")
         expect(self.control("material-details").get_by_role("link", name=re.compile(r"^ICSD \d+$")).first).to_have_attribute(
             "href", re.compile(r"^https://www\.ccdc\.cam\.ac\.uk/structures/Search\?Ccdcid=%20\d+&DatabaseToSearch=Published$"))
@@ -356,6 +391,11 @@ class MainWorkflows(unittest.TestCase):
         """Subset membership stays distinct from cited flat bands and live electrodes."""
         self.choose("availability", "Flat-band materials")
         self.count(sum(row["hasFlatData"] == "True" for row in self.baseline["materials"]))
+        expect(self.control("filter-count")).to_have_text(" (1)")
+        self.panel("search")
+        expect(self.control("active-criteria")).to_contain_text("Flat-band materials")
+        self.panel("filters")
+        expect(self.control("availability").locator(".Select-value-label")).to_have_text("Flat-band materials")
         self.select("mp-10056")
         expect(self.control("material-details")).to_contain_text("Neves et al. (2024)")
         self.reset()
@@ -513,6 +553,8 @@ class MainWorkflows(unittest.TestCase):
         saved = self.control("share-search").get_attribute("href")
         self.page.goto(urljoin(self.base, saved), wait_until="domcontentloaded")
         self.count(expected)
+        expect(self.control("active-criteria")).to_contain_text("Flat-band materials")
+        expect(self.control("filter-count")).to_have_text(" (1)")
         other = self.browser.new_context()
         try:
             page = other.new_page()
@@ -527,34 +569,60 @@ class MainWorkflows(unittest.TestCase):
         expect(self.control("structure-status")).to_contain_text("Deprecated MP record")
         self.viewer()
 
-    def test_09_responsive_pinned_filters_and_dropdown_labels(self):
-        """Keep Examples/Reset accessible as filters expand on desktop and mobile."""
+    def test_09_responsive_tabs_and_dropdown_labels(self):
+        """Keep reset accessible, preserve state across panels and avoid clipped labels."""
         self.choose("example", "mp-673706")
-        for width, height in [(1440, 1100), (1280, 650), (900, 1000), (390, 844)]:
-            self.page.set_viewport_size({"width": width, "height": height})
-            actions = self.page.locator(".ce-filter-actions")
-            self.page.evaluate("window.scrollTo(0,document.querySelector('.ce-sidebar').getBoundingClientRect().top+scrollY+16)")
-            before = actions.bounding_box()
+        for width, height in [(1440,1100),(1280,650),(900,1000),(390,844)]:
+            self.page.set_viewport_size({"width":width,"height":height})
+            self.panel("filters")
             self.group("Clusters & symmetry")
             self.group("Property ranges")
-            if width > 900:
-                self.page.locator(".ce-filters").evaluate("el => el.scrollTop=el.scrollHeight")
-            else:
-                self.page.evaluate("window.scrollBy(0,350)")
-            after = actions.bounding_box()
-            self.assertAlmostEqual(before["y"], after["y"], delta=1)
-            self.assertGreaterEqual(after["y"], 0)
-            self.assertLess(after["y"] + after["height"], height)
+            toolbar=self.page.locator(".ce-search-toolbar")
+            toolbar.scroll_into_view_if_needed()
+            before=toolbar.bounding_box()
+            self.control("filters-panel").evaluate("el=>el.scrollTop=el.scrollHeight")
+            after=toolbar.bounding_box()
+            self.assertAlmostEqual(before["y"],after["y"],delta=1)
+            expect(self.control("reset")).to_be_visible()
+            self.panel("search")
+            expect(self.control("search")).to_have_value("mp-673706")
+            self.assertTrue(self.page.evaluate("""() => {
+                const box = s => document.querySelector(s).getBoundingClientRect();
+                const controls = box('.ce-search-controls'), stats = box('#CTClusterExplorer_statistics');
+                const grid = box('#CTClusterExplorer_results');
+                return stats.top >= controls.bottom && grid.top >= stats.bottom;
+            }"""))
+            toolbar_box = toolbar.bounding_box()
+            reset_box = self.control("reset").bounding_box()
+            self.assertLessEqual(reset_box["x"] + reset_box["width"], toolbar_box["x"] + toolbar_box["width"] + 1)
             self.control("example").click()
-            options = self.control("example").locator(".VirtualizedSelectOption")
+            options=self.control("example").locator(".VirtualizedSelectOption")
             expect(options).to_have_count(3)
             self.assertTrue(options.evaluate_all("els=>els.every(el=>el.scrollWidth<=el.clientWidth+1 && el.scrollHeight<=el.clientHeight+1)"))
-            self.page.screenshot(path=str(self.artifacts / f"filter-actions-{width}.png"))
             self.page.keyboard.press("Escape")
-            self.assertTrue(self.page.evaluate("document.documentElement.scrollWidth <= innerWidth+2"))
+            self.page.screenshot(path=str(self.artifacts/f"tabs-{width}.png"))
 
     def test_10_invalid_links_unknown_materials_and_stale_content(self):
-        """Malformed state fails safely and unknown IDs never retain old geometry."""
+        """Accept legacy CSV blanks; reject malformed links and stale geometry."""
+        from cluster_explorer.pages.callbacks_utils import ClusterRow
+
+        # Nulls become blank CSV cells on API roundtrips. They must not make
+        # an otherwise valid legacy table fail complete-index validation.
+        row = dict(self.baseline["clusters"][0])
+        row.pop("symbol", None)
+        expected = ClusterRow.model_validate(row).model_dump()
+        symbol = next(group["symbol"] for group in self.baseline["clusterPointGroups"]
+                      if group["materialId"] == row["materialId"])
+        for value in (None, "", symbol):
+            with self.subTest(csv_symbol=value):
+                buffer = io.StringIO()
+                writer = csv.DictWriter(buffer, fieldnames=[*row, "symbol"])
+                writer.writeheader()
+                writer.writerow(row | {"symbol": value})
+                restored = next(csv.DictReader(io.StringIO(buffer.getvalue())))
+                self.assertEqual(ClusterRow.model_validate(restored).model_dump(),
+                                 expected | {"symbol": symbol if value == symbol else None})
+
         self.open("#v=1&hullMin=not-a-number&material=mp-1003545")
         expect(self.control("url-warning")).to_contain_text("invalid", timeout=90000)
         self.reset()

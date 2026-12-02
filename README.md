@@ -2,8 +2,8 @@
 
 Explore transition-metal clusters in Materials Project crystals. The application
 combines the public MPContribs `cluster_materials` project and its `clusters` and
-`clusterPointGroups` tables with current native MP properties, structures and
-electrode data. 
+`clusterPointGroups` tables with current native MP properties and electrode data.
+Saved task structures provide stable atom references for highlighting.
 
 ## Install and run locally
 
@@ -41,15 +41,15 @@ production container for public deployment.
 | --- | --- |
 | `run_app.py`, `src/cluster_explorer/app.py` | Preserved MPShips launcher and app factory wiring. |
 | `pages/cluster_explorer.py`: `ships_setup` | Read-only configuration, scientific formatting and control definitions. |
-| `ships_layout` | Search sidebar, result grid, selected material, crystal viewer, tables and downloads. |
-| `ships_callbacks` | API reads, validated joins, caches, filters, selection, exports, viewer scenes and battery data. |
+| `ships_layout` | Delegates Search/Filters panels, summary, results and selected-material controls to `pages/layout.py`. |
+| `ships_callbacks` | Registers callbacks and connects the data, search, materials, viewer and battery services. |
 | `assets/scientific_text.js` | Escaped React rendering of scientific tokens inside AG Grid. |
 | `assets/viewer_controls.js` | Camera state, stale-scene guards, redraw/label cleanup and the Cartesian compass. |
 | `assets/cluster_explorer.css`, `cluster_header_pattern.svg` | App-scoped layout, classic MP palette, responsive controls and header pattern. |
 | `tests/test_workflows.py` | Exactly 10 read-only browser acceptance workflows, excluded from the runtime wheel. |
 
-All Python app logic remains in MPShips' three supported hooks. The browser
-components are supplied by Dash/AG Grid and `dash-mp-components`.
+The three supported hooks remain MPShips' integration points. Internal modules
+contain domain logic; Dash/AG Grid and `dash-mp-components` supply the browser components.
 
 ## Data and interaction workflow
 
@@ -59,7 +59,8 @@ components are supplied by Dash/AG Grid and `dash-mp-components`.
    Build a cached search index; do not display a partial contribution index as complete.
 3. Search, filter, sort and page on the server. Send only the displayed result
    page to the grid. Each browser owns its filter/selection/camera state.
-4. Selecting a row or example loads material details and the current MP structure.
+4. Selecting a row or example loads material details and the pinned task structure
+   when available; legacy contributions use the current MP structure.
    The crystal view uses pymatgen/JmolNN display bonds, not the Cluster Finder graph.
 5. Retrieve native insertion/conversion electrode models automatically for the
    selected material. Snapshot membership remains distinct from current records.
@@ -83,11 +84,21 @@ resets pagination, selects its result row, and loads its details and crystal.
 Loading spinners track the slow index/material/viewer/battery callbacks, including
 the response stores rather than only the final display callbacks.
 
+Search and Filters have separate panels; switching panels preserves every value.
+The filter count includes active filter groups, while removable chips show the
+text, elements, categories and ranges used for the current results. Removing a
+text chip keeps its periodic-table selections, allowing a composition search.
+For example, adding O after selecting mp-29950 yields no matches because its
+Nb–Cl composition contains no oxygen. The empty state offers removal of O,
+clearing the text, or clearing active filters. Reset remains accessible above
+both panels. Summaries follow the search controls, then the matched table and
+selected-material viewer.
+
 
 ## Module responsibilities
 
 The MPShips entry points and app class remain unchanged. Callback registration and
-layout live in pages/cluster_explorer.py. Internal modules use relative imports:
+layout assembly live in pages/cluster_explorer.py and pages/layout.py. Internal modules use relative imports:
 
 | Module | Role |
 | --- | --- |
@@ -95,6 +106,7 @@ layout live in pages/cluster_explorer.py. Internal modules use relative imports:
 | callbacks_utils | Row models, value normalization, tables and range helpers |
 | data_access | Lazy contribution/native-property index and pagination |
 | search | Matching, filters, validation and saved search links |
+| layout | Search and filter panels, summaries, results and material controls |
 | materials | Pinned task structures and membership verification |
 | viewer | Scene geometry, colors, labels and cluster display |
 | battery | Lazy electrode lookups for the selected material |
@@ -141,6 +153,11 @@ order are preserved when the column is added. Legacy tables without the column
 remain readable. Memberships are neither displayed nor included in ordinary
 scientific-table exports.
 
+Legacy `clusters.symbol` values may be missing, null or empty CSV/API strings;
+empty strings normalize to `None`. Non-empty symbols retain their length
+constraints. Highlighting requires a valid symbol on every cluster, with source
+point-group coverage preserved even when symbols repeat.
+
 Table presence enables highlighting. Main data may contain
 highlightingUnavailableReason, but no ClusterHighlighting object, structure hash
 or source-table hashes are required. Ordinary API table identity and pagination
@@ -169,6 +186,20 @@ or incomplete migration cannot fall back to local preview data.
 
 Missing or invalid data shows "Cluster highlighting isn't available for this
 material". The ordinary viewer remains usable where a structure can be fetched.
+
+### Publication sequence
+
+The app reader and three-example preview are implemented. Public memberships
+await the [Lux schema PR](https://github.com/materialsproject/MPContribs/pull/2218)
+and a separate data migration; running the app without the preview bundle does
+not generate missing memberships.
+
+After schema approval, upload mp-29950, mp-4474 and mp-673706 as a pilot. Fetch
+their tables and saved `coreStructureId` back through the API, verify the atom
+indices and periodic images against that task structure, and check highlighting
+and downloads without the local preview directory. Publish the remaining
+prepared records after the pilot passes. Test the app under MP's actual staging
+prefix before deployment. This app change performs no contribution uploads.
 
 ## References
 
