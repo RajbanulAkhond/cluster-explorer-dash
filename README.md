@@ -84,6 +84,25 @@ Loading spinners track the slow index/material/viewer/battery callbacks, includi
 the response stores rather than only the final display callbacks.
 
 
+## Module responsibilities
+
+The MPShips entry points and app class remain unchanged. Callback registration and
+layout live in pages/cluster_explorer.py. Internal modules use relative imports:
+
+| Module | Role |
+| --- | --- |
+| setup_utils | Scientific text and viewer option presentation |
+| callbacks_utils | Row models, value normalization, tables and range helpers |
+| data_access | Lazy contribution/native-property index and pagination |
+| search | Matching, filters, validation and saved search links |
+| materials | Pinned task structures and membership verification |
+| viewer | Scene geometry, colors, labels and cluster display |
+| battery | Lazy electrode lookups for the selected material |
+
+Service factories receive the client, cache and configuration explicitly. Imports
+perform no API requests. Browser state remains in Dash stores; cache lifetimes
+and callback dependencies are preserved.
+
 ## Tests
 
 Install testing dependencies separately from production dependencies:

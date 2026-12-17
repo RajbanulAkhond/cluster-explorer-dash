@@ -18,7 +18,7 @@ If a task seems to require a structural change, stop and ask the human instead o
 
 ## What you may modify
 
-Only the three hooks on the app class:
+The three hooks remain the framework integration points:
 
 | Hook | Required | Purpose |
 |---|---|---|
@@ -27,7 +27,9 @@ Only the three hooks on the app class:
 | `ships_callbacks(self, app, cache)` | No | Register callbacks with `@app.callback`. |
 
 - Imports at the top of the file are fine.
-- Keep app logic inside the three hooks. If you need a helper, define it as a nested function inside a hook.
+- Internal helper modules under the existing package are allowed for the modular refactor requested in PR #4. Use relative imports.
+- Keep callback registration inside ships_callbacks. Extract pure functions and service factories with explicit client/cache/config dependencies; do not perform network requests at import time.
+- Preserve all generated entry points, the app class, routing and framework imports.
 - Do not override `__init__`, `get_layout`, or `generate_callbacks`. The framework calls the hooks for you.
 - Do not call `super()` in any hook. None is needed.
 - Do not assign to these reserved read-only properties: `name`, `description`, `long_description`, `url`, `author`, `category`, `credits`, `icon`, `dois`, `docs_url`, `external_links`, `contributed`, `contributed_app`. Use a different attribute name instead, such as `self.display_label`.
@@ -80,4 +82,4 @@ html.A("Results", href=dash.get_relative_path("/results"))
 
 1. Run `python run_app.py` and open `http://127.0.0.1:8050/`.
 2. Confirm the page renders and every callback responds without errors in the terminal.
-3. Check that the diff only touches the three hooks, the imports, `assets/`, and `pyproject.toml`.
+3. Review hook/import/helper-module changes and verify callback dependencies, cache scope and per-user state isolation. Keep the ten main workflow tests passing.
