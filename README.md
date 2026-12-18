@@ -153,9 +153,10 @@ order are preserved when the column is added. Legacy tables without the column
 remain readable. Memberships are neither displayed nor included in ordinary
 scientific-table exports.
 
-Legacy `clusters.symbol` values may be missing, null or empty CSV/API strings;
-empty strings normalize to `None`. Non-empty symbols retain their length
-constraints. Highlighting requires a valid symbol on every cluster, with source
+Legacy `clusters.symbol` values may be absent, null, empty CSV/API strings or
+pandas missing scalars (`NaN`, `pd.NA`, `NaT`); these normalize to `None`.
+This supports default CSV parsing and nullable string columns. Non-empty symbols
+retain their length constraints. Highlighting requires a valid symbol on every cluster, with source
 point-group coverage preserved even when symbols repeat.
 
 Table presence enables highlighting. Main data may contain

@@ -1,6 +1,7 @@
 import math
 import re
 
+import pandas as pd
 from dash import html
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -25,8 +26,10 @@ class ClusterRow(BaseModel):
     @field_validator("symbol", mode="before")
     @classmethod
     def normalize_empty_symbol(cls, value):
-        """Normalize blank optional symbols from CSV/API table readback."""
-        return None if value == "" else value
+        """Normalize blank strings and pandas missing scalars on table readback."""
+        if pd.api.types.is_scalar(value) and pd.isna(value):
+            return None
+        return None if isinstance(value, str) and value == "" else value
 
 class PointGroupRow(BaseModel):
     model_config = ConfigDict(extra="forbid")

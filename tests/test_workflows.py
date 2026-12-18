@@ -603,7 +603,8 @@ class MainWorkflows(unittest.TestCase):
             self.page.screenshot(path=str(self.artifacts/f"tabs-{width}.png"))
 
     def test_10_invalid_links_unknown_materials_and_stale_content(self):
-        """Accept legacy CSV blanks; reject malformed links and stale geometry."""
+        """Accept pandas missing symbols; reject malformed links and stale geometry."""
+        import pandas as pd
         from cluster_explorer.pages.callbacks_utils import ClusterRow
 
         # Nulls become blank CSV cells on API roundtrips. They must not make
@@ -613,15 +614,26 @@ class MainWorkflows(unittest.TestCase):
         expected = ClusterRow.model_validate(row).model_dump()
         symbol = next(group["symbol"] for group in self.baseline["clusterPointGroups"]
                       if group["materialId"] == row["materialId"])
+        for value in (None, "", float("nan"), pd.NA, pd.NaT, symbol):
+            with self.subTest(missing_symbol=repr(value)):
+                wanted = symbol if isinstance(value, str) and value == symbol else None
+                self.assertEqual(ClusterRow.model_validate(row | {"symbol": value}).model_dump(),
+                                 expected | {"symbol": wanted})
         for value in (None, "", symbol):
-            with self.subTest(csv_symbol=value):
-                buffer = io.StringIO()
-                writer = csv.DictWriter(buffer, fieldnames=[*row, "symbol"])
-                writer.writeheader()
-                writer.writerow(row | {"symbol": value})
-                restored = next(csv.DictReader(io.StringIO(buffer.getvalue())))
-                self.assertEqual(ClusterRow.model_validate(restored).model_dump(),
-                                 expected | {"symbol": symbol if value == symbol else None})
+            buffer = io.StringIO()
+            writer = csv.DictWriter(buffer, fieldnames=[*row, "symbol"])
+            writer.writeheader()
+            writer.writerow(row | {"symbol": value})
+            content = buffer.getvalue()
+            restored = {
+                "csv": next(csv.DictReader(io.StringIO(content))),
+                "pandas": pd.read_csv(io.StringIO(content)).to_dict("records")[0],
+                "nullable": pd.read_csv(io.StringIO(content), dtype={"symbol": "string"}).to_dict("records")[0],
+            }
+            for mode, record in restored.items():
+                with self.subTest(csv_symbol=value, reader=mode):
+                    self.assertEqual(ClusterRow.model_validate(record).model_dump(),
+                                     expected | {"symbol": symbol if value == symbol else None})
 
         self.open("#v=1&hullMin=not-a-number&material=mp-1003545")
         expect(self.control("url-warning")).to_contain_text("invalid", timeout=90000)
